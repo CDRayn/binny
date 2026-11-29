@@ -309,7 +309,7 @@ impl FrameHeader
 
 
         // For Layer II MP3s, some combinations of bitrate and channel mode are invalid and should return an error
-        if layer_desc == LayerDesc::Layer2
+        if mpeg_version == MpegVersion::Version1 && layer_desc == LayerDesc::Layer2
         {
             if channel_mode != ChannelMode::SingleChannel
             {
@@ -388,14 +388,11 @@ impl FrameHeader
             true => 1,
             false => 0,
         };
-        // TODO: Replace this with the more accurate frame length calculation described in the official MP3 standard
-        if self.protection_bit == ProtectionBit::Protected
+        if self.layer_desc == LayerDesc::Layer1
         {
-            // If the protection bit isn't set, then a 16 bit (2 Byte) CRC proceeds after the header
-            // and before the data.
-            return (samples * self.bit_rate) / (8 * self.sample_rate)  + padding + 2;
+            return ((12 * self.bit_rate / self.sample_rate) + padding) * 4;
         }
-        return (samples * self.bit_rate) / (8 * self.sample_rate)  + padding;
+        return (samples * self.bit_rate) / (8 * self.sample_rate) + padding;
     }
 }
 
@@ -1688,7 +1685,7 @@ mod tests
             original: false,
             emphasis: Emphasis::None,
         };
-        assert_eq!(header.calc_frame_len(), 139);
+        assert_eq!(header.calc_frame_len(), 136);
 
         // Version 1, Layer 1, 128Kbps, 44.1KHz sample rate, not padded
         let header = FrameHeader {
@@ -1765,5 +1762,28 @@ mod tests
             emphasis: Emphasis::None,
         };
         assert_eq!(header.calc_frame_len(), 235);
+
+        // Protected frame: 16-bit CRC is included inside the frame length, not added to it
+        let protected_header = FrameHeader {
+            mpeg_version: MpegVersion::Version1,
+            layer_desc: LayerDesc::Layer3,
+            protection_bit: ProtectionBit::Protected,
+            bit_rate: 128_000,
+            sample_rate: 44_100,
+            padded: false,
+            private: false,
+            channel_mode: ChannelMode::SingleChannel,
+            mode_ext_band: None,
+            intensity_stereo: None,
+            ms_stereo: None,
+            copy_righted: true,
+            original: false,
+            emphasis: Emphasis::None,
+        };
+        assert_eq!(protected_header.calc_frame_len(), 417);
+
+        // MPEG Version 2 Layer II stereo at 48Kbps is valid (prohibition table is MPEG-1 only)
+        let v2l2_stereo: [u8; 4] = [0b1111_1111, 0b1111_0101, 0b0110_1000, 0b0000_0000];
+        assert_eq!(FrameHeader::new(v2l2_stereo).unwrap().bit_rate, 48_000);
     }
 }
